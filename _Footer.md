@@ -1,112 +1,212 @@
-# 🛡️ FinTech API v1 — Wiki Oficial
+# 🛡️ FinTech API v1 — Documentação Oficial
 
-Bem-vindo à documentação técnica da **FinTech API v1**, uma plataforma RESTful corporativa construída com **Laravel 11**, **PHP 8.3**, **PostgreSQL 16** e **Redis 7**, projetada para operações financeiras de alta concorrência e segurança rigorosa.
-
----
-
-## 🗺️ Índice da Wiki
-
-* **1. Arquitetura & Design**
-  * [Visão Geral da Arquitetura](#1-visão-geral-da-arquitetura)
-  * [Fluxo Transacional & Concorrência](#2-fluxo-transacional--concorrência)
-* **2. Segurança & Conformidade**
-  * [Matriz OWASP API Security Top 10](#3-matriz-owasp-api-security-top-10)
-  * [Idempotência & Precisão Monetária](#4-idempotência--precisão-monetária)
-* **3. Guia do Desenvolvedor**
-  * [Setup Local com Docker](#5-setup-local-com-docker)
-  * [Referência Rápida da API](#6-referência-rápida-da-api)
-  * [Suíte de Testes](#7-suíte-de-testes)
+Bem-vindo à documentação técnica completa da **FinTech API v1**, uma plataforma RESTful corporativa construída com **Laravel 11**, **PHP 8.3**, **PostgreSQL 16** e **Redis 7**, projetada para operações financeiras de alta concorrência, rastreabilidade e segurança rigorosa.
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 📋 Índice Rápido
 
-A aplicação segue os princípios de **Clean Architecture** adaptados ao ecossistema Laravel, isolando regras de negócio da camada de transporte HTTP:
-
-* **Controllers (`app/Http/Controllers/Api`):** Apenas recebem requisições validadas e delegam o processamento para a camada de serviço, retornando respostas padronizadas via `API Resources`.
-* **Form Requests (`app/Http/Requests`):** Validação estrita de payloads e tipagem antes de atingir o domínio.
-* **Policies (`app/Policies`):** Autorização granular baseada em propriedade de recursos (`AccountPolicy`).
-* **Services (`app/Services`):** Concentram toda a regra de negócio transacional (ex: `TransferService`), garantindo atomicidade e controle de locks.
-
----
-
-## 2. Fluxo Transacional & Concorrência
-
-Para evitar condições de corrida (*Race Conditions*) onde duas requisições simultâneas poderiam debitar o mesmo saldo, o `TransferService` executa o seguinte ciclo:
-
-1. **Validação de Idempotência:** Verifica no Redis se a chave `X-Idempotency-Key` já foi processada.
-2. **Início da Transação ACID:** Abre um bloco `DB::transaction()`.
-3. **Bloqueio Pessimista (*Pessimistic Locking*):** Executa `SELECT ... FOR UPDATE` (`lockForUpdate()`) ordenando os IDs das contas envolvidas para evitar *deadlocks* no PostgreSQL.
-4. **Verificação de Saldo & Liquidação:** Valida o saldo em centavos (`bigInteger`), efetua o débito/crédito e registra o histórico imutável na tabela `transactions`.
-5. **Commit & Cache:** Confirma a transação e armazena o comprovante associado à chave de idempotência.
+* [⚡ 1. Quick Start & Instalação](#-1-quick-start--instalação)
+* [🏗️ 2. Arquitetura & Segurança](#️-2-arquitetura--segurança)
+  * [Clean Architecture no Laravel](#21-clean-architecture-no-laravel)
+  * [Fluxo Transacional & Concorrência](#22-fluxo-transacional--concorrência)
+  * [Matriz OWASP API Security Top 10](#23-matriz-owasp-api-security-top-10)
+  * [Precisão Monetária (Zero Float)](#24-precisão-monetária-zero-float)
+* [📡 3. Referência da API (v1)](#-3-referência-da-api-v1)
+  * [Autenticação (`/api/v1/auth`)](#31-autenticação-apiv1auth)
+  * [Contas Bancárias (`/api/v1/accounts`)](#32-contas-bancárias-apiv1accounts)
+  * [Transações Financeiras (`/api/v1/transactions`)](#33-transações-financeiras-apiv1transactions)
+  * [Tratamento de Erros & Status HTTP](#34-tratamento-de-erros--status-http)
+* [🧪 4. Testes Automatizados](#-4-testes-automatizados)
+* [📞 5. Suporte & Engenharia](#-5-suporte--engenharia)
 
 ---
 
-## 3. Matriz OWASP API Security Top 10
+## ⚡ 1. Quick Start & Instalação
 
-| Código OWASP | Vulnerabilidade | Mitigação Implementada na FinTech API |
-| :--- | :--- | :--- |
-| **API1:2023** | Broken Object Level Authorization (BOLA/IDOR) | Validação obrigatória via `AccountPolicy` em todas as consultas e movimentações. |
-| **API2:2023** | Broken Authentication | Laravel Sanctum com tokens revogáveis, expiração definida e hashes Argon2id/Bcrypt. |
-| **API4:2023** | Unrestricted Resource Consumption | *Rate Limiting* via Redis (`10 req/min` em login; `30 req/min` em transferências). |
-| **API7:2023** | Server Side Request Forgery / Misconfiguration | Middleware `SecurityHeaders` aplicando `CSP`, `HSTS`, `X-Frame-Options` e `NoSniff`. |
-| **API8:2023** | Security Misconfiguration / Concurrency | Transações ACID com `lockForUpdate()` e armazenamento monetário em centavos. |
-
----
-
-## 4. Idempotência & Precisão Monetária
-
-* **Centavos (`bigInteger`):** Nenhum valor financeiro utiliza `float` ou `double`. O valor `15000` representa exatamente **R\$ 150,00**, eliminando erros de ponto flutuante (IEEE 754).
-* **Cabeçalho `X-Idempotency-Key`:** Recomendado o envio de um `UUID v4` em endpoints de mutação financeira (`POST /transactions/transfer`). Em caso de timeout ou falha de rede, o cliente pode reenviar a mesma requisição com segurança sem duplicar a transferência.
-
----
-
-## 5. Setup Local com Docker
+Suba toda a infraestrutura isolada (**PHP 8.3**, **PostgreSQL 16**, **Redis 7** e **Nginx**) em poucos passos utilizando Docker:
 
 ```bash
 # 1. Clonar o repositório
 git clone https://github.com/marcio-dev-fullstack/Fintech.git
 cd Fintech
 
-# 2. Configurar ambiente
+# 2. Configurar variáveis de ambiente
 cp .env.example .env
 
-# 3. Subir containers (PHP 8.3, PostgreSQL 16, Redis 7, Nginx)
+# 3. Subir os containers em background
 docker compose up -d --build
 
-# 4. Instalar dependências e preparar banco
+# 4. Instalar dependências, gerar chave e rodar migrations
 docker compose exec app composer install
 docker compose exec app php artisan key:generate
 docker compose exec app php artisan migrate
 ```
 
-> **Endpoint Base:** `http://localhost:8080/api/v1`
+> **🌐 URL Base da API:** `http://localhost:8080/api/v1`
 
 ---
 
-## 6. Referência Rápida da API
+## 🏗️ 2. Arquitetura & Segurança
 
-### Autenticação (`/api/v1/auth`)
-* `POST /register` — Criação de conta de usuário e conta bancária inicial.
-* `POST /login` — Emissão de *Bearer Token*.
-* `POST /logout` — Revogação imediata do token ativo.
-* `GET /me` — Perfil do usuário autenticado.
+### 2.1 Clean Architecture no Laravel
 
-### Contas (`/api/v1/accounts`)
-* `GET /` — Listagem das contas do usuário.
-* `GET /{account}/balance` — Consulta de saldo atualizado.
-* `GET /{account}/statement` — Extrato financeiro paginado.
+A base de código separa rigorosamente a camada de transporte HTTP das regras de domínio financeiro:
 
-### Transações (`/api/v1/transactions`)
-* `POST /transfer` — Transferência atômica entre contas (`payer_account_id`, `payee_account_id`, `amount`).
-* `POST /deposit` — Simulação de aporte de saldo.
-* `GET /{transaction}` — Comprovante detalhado da operação.
+* **`app/Http/Controllers/Api`:** Controladores enxutos responsáveis apenas por receber requisições e retornar `API Resources`.
+* **`app/Http/Requests`:** Validação declarativa de entrada, tipos e regras de formato antes da execução da lógica.
+* **`app/Policies`:** Controle de autorização granular (`AccountPolicy`) garantindo isolamento entre contas de diferentes usuários.
+* **`app/Services`:** Camada central de negócios (`TransferService`), encapsulando transações ACID e regras financeiras.
+* **`app/Exceptions`:** Exceções de domínio tipadas (`InsufficientBalanceException`, `InvalidTransactionException`) tratadas globalmente.
+
+### 2.2 Fluxo Transacional & Concorrência
+
+Em sistemas financeiros, requisições simultâneas podem causar *Race Conditions* (gasto duplo). O `TransferService` resolve isso através do seguinte fluxo determinístico:
+
+1. **Verificação de Idempotência:** Consulta o Redis pelo cabeçalho `X-Idempotency-Key`. Se a chave já existir, retorna imediatamente o recibo original sem reprocessar.
+2. **Transação Atômica (`DB::transaction`):** Garante que o débito no pagador, o crédito no recebedor e o registro no extrato ocorram como uma única unidade indivisível.
+3. **Pessimistic Locking (`lockForUpdate`):** Executa `SELECT ... FOR UPDATE` nos registros das contas envolvidas. Os IDs das contas são ordenados antes do bloqueio para prevenir *deadlocks* no PostgreSQL.
+4. **Liquidação em Centavos:** Valida se `balance >= amount` utilizando inteiros (`bigInteger`) e atualiza os saldos.
+5. **Persistência & Cache:** Registra a transação imutável na tabela `transactions` e salva a resposta no Redis vinculada à chave de idempotência.
+
+### 2.3 Matriz OWASP API Security Top 10
+
+| Código | Risco de Segurança | Implementação Técnica |
+| :--- | :--- | :--- |
+| **API1:2023** | Broken Object Level Authorization (BOLA/IDOR) | `AccountPolicy` valida a propriedade da conta em todos os endpoints de saldo, extrato e transferência. |
+| **API2:2023** | Broken Authentication | Tokens revogáveis via Laravel Sanctum com expiração configurada e senhas em **Bcrypt / Argon2id**. |
+| **API4:2023** | Unrestricted Resource Consumption | *Rate Limiting* via Redis: **10 req/min** no login e **30 req/min** em transferências. |
+| **API7:2023** | Security Misconfiguration / Headers | Middleware global `SecurityHeaders` injetando `CSP`, `HSTS`, `X-Frame-Options` e `X-Content-Type-Options`. |
+| **API8:2023** | Concurrency & Data Integrity | Locks pessimistas (`lockForUpdate`), transações ACID e precisão monetária em centavos (`bigInteger`). |
+
+### 2.4 Precisão Monetária (Zero Float)
+
+Nenhum campo financeiro utiliza tipos de ponto flutuante (`float` ou `double`). Todos os valores são trafegados e armazenados como números inteiros representando **centavos**:
+
+* `100` = **R$ 1,00**
+* `15000` = **R$ 150,00**
+* `250050` = **R$ 2.500,50**
 
 ---
 
-## 7. Suíte de Testes
+## 📡 3. Referência da API (v1)
 
-Os testes automatizados validam cenários de sucesso, bloqueios de segurança (BOLA/IDOR), saldo insuficiente e idempotência:
+Todos os endpoints da API utilizam o prefixo `/api/v1` e esperam/retornam payloads no formato `application/json`.
+
+### 3.1 Autenticação (`/api/v1/auth`)
+
+#### `POST /register`
+Cria um novo usuário e gera automaticamente sua conta bancária inicial.
+
+* **Autenticação:** Pública
+* **Body JSON:**
+```json
+{
+  "name": "João Silva",
+  "email": "joao@exemplo.com",
+  "password": "SenhaForte@2026",
+  "password_confirmation": "SenhaForte@2026"
+}
+```
+
+#### `POST /login`
+Autentica as credenciais e emite um *Bearer Token* (limite de 10 requisições/minuto).
+
+* **Autenticação:** Pública
+* **Body JSON:**
+```json
+{
+  "email": "joao@exemplo.com",
+  "password": "SenhaForte@2026"
+}
+```
+
+#### `POST /logout`
+Revoga imediatamente o token de acesso utilizado na requisição.
+* **Autenticação:** `Authorization: Bearer <token>`
+
+#### `GET /me`
+Retorna os dados cadastrais do usuário autenticado.
+* **Autenticação:** `Authorization: Bearer <token>`
+
+---
+
+### 3.2 Contas Bancárias (`/api/v1/accounts`)
+
+> Todos os endpoints abaixo exigem `Authorization: Bearer <token>` e validam propriedade via `AccountPolicy`.
+
+| Método | Endpoint | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/accounts` | Lista todas as contas pertencentes ao usuário autenticado. |
+| `GET` | `/api/v1/accounts/{account}/balance` | Consulta o saldo atual da conta em centavos. |
+| `GET` | `/api/v1/accounts/{account}/statement` | Retorna o histórico paginado de entradas e saídas. |
+
+---
+
+### 3.3 Transações Financeiras (`/api/v1/transactions`)
+
+#### `POST /transfer`
+Executa uma transferência atômica entre duas contas utilizando *Pessimistic Locking*.
+
+* **Headers:**
+  * `Authorization: Bearer <token>` (Obrigatório)
+  * `X-Idempotency-Key: <uuid-v4>` (Recomendado para evitar duplicidade em retentativas)
+* **Body JSON:**
+```json
+{
+  "payer_account_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "payee_account_id": "9b1deb4d-4c8e-5cfe-0cee-3c1e8c4edc7e",
+  "amount": 15000
+}
+```
+* **Resposta (`201 Created`):**
+```json
+{
+  "data": {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "payer_account_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+    "payee_account_id": "9b1deb4d-4c8e-5cfe-0cee-3c1e8c4edc7e",
+    "amount": 15000,
+    "status": "completed",
+    "created_at": "2026-11-24T14:30:00Z"
+  }
+}
+```
+
+#### `POST /deposit`
+Simula um aporte financeiro na conta especificada.
+
+* **Headers:** `Authorization: Bearer <token>`
+* **Body JSON:**
+```json
+{
+  "account_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "amount": 50000
+}
+```
+
+#### `GET /{transaction}`
+Consulta o comprovante detalhado de uma transação específica.
+
+* **Headers:** `Authorization: Bearer <token>`
+
+---
+
+### 3.4 Tratamento de Erros & Status HTTP
+
+| Status HTTP | Significado | Causa Comum |
+| :--- | :--- | :--- |
+| `200 / 201` | Sucesso | Operação concluída ou recurso criado. |
+| `401` | Unauthorized | Token ausente, inválido ou expirado. |
+| `403` | Forbidden | Tentativa de acessar ou debitar conta de outro usuário (Bloqueio BOLA/IDOR). |
+| `422` | Unprocessable Entity | Erro de validação de payload ou **saldo insuficiente** (`InsufficientBalanceException`). |
+| `429` | Too Many Requests | Limite de requisições por minuto excedido (*Rate Limiting*). |
+
+---
+
+## 🧪 4. Testes Automatizados
+
+A aplicação conta com testes de integração que validam regras financeiras, bloqueios de concorrência, idempotência e políticas de acesso:
 
 ```bash
 docker compose exec app php artisan test
@@ -114,9 +214,18 @@ docker compose exec app php artisan test
 
 ---
 
-### Suporte & Engenharia
+## 📞 5. Suporte & Engenharia
 
-Desenvolvido por **Zentix Engenharia & Tecnologia**  
-* 🌐 **Website:** [zentix.eng.br](http://zentix.eng.br/)  
-* 📲 **WhatsApp:** [(62) 99646-6033](https://wa.me/5562996466033)  
+Desenvolvido por **Zentix Engenharia & Tecnologia**
+
+* 📲 **WhatsApp:** <a href="https://wa.me/5562996466033" target="_blank" rel="noopener noreferrer">(62) 99646-6033</a>
 * 📍 **Endereço:** Av. Portugal, 1148, Quadra L29, Lote 1E, Sala C2501, Setor Marista, Goiânia - GO, CEP 74150-030
+* 🌐 **Website:** <a href="http://zentix.eng.br/" target="_blank" rel="noopener noreferrer">zentix.eng.br</a>
+
+---
+
+<p align="center">
+  <strong>Zentix Engenharia & Tecnologia</strong><br>
+  © 2022–2026. Todos os direitos reservados.<br>
+  Desenvolvido por: <a href="http://zentix.eng.br/" target="_blank" rel="noopener noreferrer"><strong>ZENTIX</strong></a>
+</p>
